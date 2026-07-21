@@ -1,0 +1,117 @@
+<!--
+  Keep the title and badges OUTSIDE the centered <div>: the Terraform Registry's markdown renderer
+  does not parse markdown inside an HTML block, so a # heading or [![badge]] in the div renders as
+  literal text on the registry. Only the logo (HTML) goes in the div.
+-->
+<div align="center">
+  <a href="https://libredevops.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://libredevops.org/assets/libre-devops-white.png">
+      <img alt="Libre DevOps" src="https://libredevops.org/assets/libre-devops-black.png" width="300">
+    </picture>
+  </a>
+</div>
+
+# Terraform Azure App Service Environment
+
+Creates App Service Environment v3 instances on delegated subnets, internal (ILB) by default.
+
+[![CI](https://github.com/libre-devops/terraform-azurerm-app-service-environment/actions/workflows/ci.yml/badge.svg)](https://github.com/libre-devops/terraform-azurerm-app-service-environment/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/libre-devops/terraform-azurerm-app-service-environment?sort=semver&label=release)](https://github.com/libre-devops/terraform-azurerm-app-service-environment/releases/latest)
+[![Terraform Registry](https://img.shields.io/badge/registry-libre--devops-7B42BC?logo=terraform&logoColor=white)](https://registry.terraform.io/namespaces/libre-devops)
+[![License](https://img.shields.io/github/license/libre-devops/terraform-azurerm-app-service-environment)](./LICENSE)
+
+---
+
+## Overview
+
+App Service Environment **v3** instances keyed by name (v1/v2 retired in August 2024 and their
+resource is gone from azurerm 4.x). Each ASE needs a dedicated subnet delegated to
+`Microsoft.Web/hostingEnvironments` (a /24 is recommended, one ASE per subnet), and takes its region
+from that subnet's virtual network, so there is no `location` input. Covers the full
+`azurerm_app_service_environment_v3` surface: load balancing mode, cluster settings (as a map, for
+example `DisableTls1.0 = "1"` or `InternalEncryption = "true"`), zone redundancy, dedicated hosts,
+private endpoint admission, and remote debugging. The resource group is passed by id.
+
+Secure by default: `internal_load_balancing_mode = "Web, Publishing"`, an **internal ASE on an ILB**
+with no public inbound. An internal ASE is only reachable by name once
+`<ase>.appserviceenvironment.net` resolves to its internal inbound IP inside the vnet; the complete
+example wires that with the `private-dns-zone` and `private-dns-records` modules. A check block warns
+when an environment is made external (`"None"`).
+
+> **Cost and time.** An ASEv3 takes **2 to 4 hours to create** (and over an hour to delete), and an
+> empty environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
+> `dedicated_host_count` multiply cost and force replacement when changed, as does `subnet_id`: get
+> them right before the first apply. The CI self-test therefore only **plans** on a plain dispatch;
+> the live apply-and-destroy runs only when dispatched with `run-live-ase=true`, and the destroy is a
+> separate job with its own time budget so a long apply can never squeeze the teardown out of the
+> run.
+
+## Usage
+
+```hcl
+module "app_service_environment" {
+  source  = "libre-devops/app-service-environment/azurerm"
+  version = "~> 4.0"
+
+  resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
+  tags              = module.tags.tags
+
+  app_service_environments = {
+    "ase-ldo-uks-prd-001" = {
+      subnet_id = module.network.subnet_ids["snet-ase-vnet-ldo-uks-prd-001"]
+      cluster_settings = {
+        "DisableTls1.0" = "1"
+      }
+    }
+  }
+}
+```
+
+## Examples
+
+- [`examples/minimal`](./examples/minimal) - a delegated /24 subnet (subnet-calculator and network
+  modules) and one internal ASE with the secure defaults.
+- [`examples/complete`](./examples/complete) - an internal ASE with hardening cluster settings and
+  private endpoint admission, plus the `<ase>.appserviceenvironment.net` private DNS zone, vnet link,
+  and apex/wildcard/scm records that make an internal ASE resolvable. Zone redundancy and dedicated
+  hosts are covered by the mocked tests rather than applied live (both multiply cost and force
+  replacement).
+
+## Developing
+
+Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
+wrap the [LibreDevOpsHelpers](https://www.powershellgallery.com/packages/LibreDevOpsHelpers)
+PowerShell module (the same engine the `libre-devops/terraform-azure` action runs in CI). Install
+just with `brew install just`, or `uv tool add rust-just` then `uv run just <recipe>`.
+
+Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
+PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
+`just plan`, `just apply`, `just destroy`, `just e2e`, `just test`, and `just docs` (the
+plan/apply/destroy recipes mirror the action, including the storage firewall dance; `just e2e`
+applies an example then always destroys it, defaulting to `minimal`, so nothing is left running;
+remember an ASE apply is hours, not minutes).
+Releasing is also `just`:
+`just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
+Terraform Registry picks up the tag.
+
+## Security scan exceptions
+
+This module is scanned with [Trivy](https://github.com/aquasecurity/trivy); HIGH and CRITICAL
+findings fail the build. Any waiver is a deliberate, reviewed decision, never a way to quiet a
+finding that should be fixed. Waivers live in [`.trivyignore.yaml`](./.trivyignore.yaml) (the
+machine-applied source of truth, passed to Trivy with `--ignorefile`) and are mirrored in the table
+below so the reason is auditable.
+
+| Trivy ID | Resource | Finding | Justification |
+|----------|----------|---------|---------------|
+| _None_   |          |         |               |
+
+To add an exception: add an entry to `.trivyignore.yaml` (`id`, optional `paths` to scope it, and a
+`statement` recording why), then add a matching row here. Where the finding is out of this module's
+scope, point the justification at the Libre DevOps module that does address it (for example the
+private-endpoint module). Both the file and this table are reviewed in the pull request.
+
+## Reference
+
+The Requirements, Providers, Inputs, Outputs, and Resources below are generated by `terraform-docs`.

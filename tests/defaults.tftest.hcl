@@ -1,0 +1,177 @@
+# Plan-time tests for the module. The azurerm provider is mocked, so no credentials, no
+# features block, and no cloud calls are needed:
+#   terraform init -backend=false && terraform test
+
+mock_provider "azurerm" {}
+
+variables {
+  resource_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001"
+
+  app_service_environments = {
+    "ase-ldo-uks-tst-001" = {
+      subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+    }
+  }
+}
+
+run "creates_internal_ase_by_default" {
+  command = plan
+
+  assert {
+    condition     = azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].internal_load_balancing_mode == "Web, Publishing"
+    error_message = "The ASE should default to the internal (ILB) load balancing mode."
+  }
+
+  assert {
+    condition     = azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].zone_redundant == false
+    error_message = "zone_redundant should default to false."
+  }
+
+  assert {
+    condition     = azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].resource_group_name == "rg-ldo-uks-tst-001"
+    error_message = "The resource group name should be parsed from resource_group_id."
+  }
+
+  assert {
+    condition     = output.resource_group_name == "rg-ldo-uks-tst-001"
+    error_message = "resource_group_name should be parsed from resource_group_id."
+  }
+}
+
+run "renders_cluster_settings_and_options" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-ldo-uks-tst-002" = {
+        subnet_id                              = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        allow_new_private_endpoint_connections = true
+        zone_redundant                         = true
+        cluster_settings = {
+          "DisableTls1.0"      = "1"
+          "InternalEncryption" = "true"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-002"].cluster_setting) == 2
+    error_message = "Cluster settings should be rendered from the map."
+  }
+
+  assert {
+    condition     = azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-002"].zone_redundant == true
+    error_message = "zone_redundant should pass through."
+  }
+}
+
+run "renders_dedicated_hosts" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-ldo-uks-tst-003" = {
+        subnet_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        dedicated_host_count = 2
+      }
+    }
+  }
+
+  assert {
+    condition     = azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-003"].dedicated_host_count == 2
+    error_message = "dedicated_host_count should pass through."
+  }
+}
+
+run "rejects_non_subnet_id" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "bad" = {
+        subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001"
+      }
+    }
+  }
+
+  expect_failures = [var.app_service_environments]
+}
+
+run "rejects_duplicate_subnets" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-one" = {
+        subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+      }
+      "ase-two" = {
+        subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/SNET-ASE-VNET-LDO-UKS-TST-001"
+      }
+    }
+  }
+
+  expect_failures = [var.app_service_environments]
+}
+
+run "rejects_invalid_load_balancing_mode" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "bad" = {
+        subnet_id                    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        internal_load_balancing_mode = "Publishing"
+      }
+    }
+  }
+
+  expect_failures = [var.app_service_environments]
+}
+
+run "rejects_invalid_dedicated_host_count" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "bad" = {
+        subnet_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        dedicated_host_count = 5
+      }
+    }
+  }
+
+  expect_failures = [var.app_service_environments]
+}
+
+run "rejects_zone_redundant_dedicated_hosts" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "bad" = {
+        subnet_id            = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        zone_redundant       = true
+        dedicated_host_count = 2
+      }
+    }
+  }
+
+  expect_failures = [var.app_service_environments]
+}
+
+run "warns_on_external_ase" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-ldo-uks-tst-004" = {
+        subnet_id                    = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        internal_load_balancing_mode = "None"
+      }
+    }
+  }
+
+  expect_failures = [check.prefer_internal_load_balancing]
+}
