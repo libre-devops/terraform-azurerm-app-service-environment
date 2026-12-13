@@ -1,5 +1,5 @@
 # App Service Environment v3 instances keyed by name. v3 is the ONLY supported generation: ASEv1/v2
-# retired in August 2024 and their resource is gone from azurerm 4.x. The ASE takes its region from
+# retired in August 2024 and azurerm 4.0 removed their resource. The ASE takes its region from
 # the delegated subnet's virtual network, so there is no location argument. The resource group is
 # passed by id and parsed. An ASEv3 is a large, slow, billable resource: creation takes hours and an
 # empty environment still bills at roughly one Windows I1v2 instance, so treat every instance as a

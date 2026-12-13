@@ -27,7 +27,7 @@ module "tags" {
 
 module "rg" {
   source  = "libre-devops/rg/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_groups = [{ name = local.rg_name, location = local.location, tags = module.tags.tags }]
 }
@@ -48,7 +48,7 @@ module "subnet_calculator" {
 
 module "network" {
   source  = "libre-devops/network/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   location          = local.location
@@ -92,7 +92,7 @@ module "app_service_environment" {
 # that wiring.
 module "private_dns_zone" {
   source  = "libre-devops/private-dns-zone/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids[local.rg_name]
   tags              = module.tags.tags
@@ -108,7 +108,7 @@ module "private_dns_zone" {
 
 module "private_dns_records" {
   source  = "libre-devops/private-dns-records/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   private_dns_zone_id = module.private_dns_zone.private_dns_zone_ids["${local.ase_name}.appserviceenvironment.net"]
   tags                = module.tags.tags

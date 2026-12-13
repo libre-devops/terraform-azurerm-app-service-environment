@@ -26,7 +26,7 @@ Creates App Service Environment v3 instances on delegated subnets, internal (ILB
 ## Overview
 
 App Service Environment **v3** instances keyed by name (v1/v2 retired in August 2024 and their
-resource is gone from azurerm 4.x). Each ASE needs a dedicated subnet delegated to
+resource left azurerm in 4.0). Each ASE needs a dedicated subnet delegated to
 `Microsoft.Web/hostingEnvironments` (a /24 is recommended, one ASE per subnet), and takes its region
 from that subnet's virtual network, so there is no `location` input. Covers the full
 `azurerm_app_service_environment_v3` surface: load balancing mode, cluster settings (as a map, for
@@ -52,7 +52,7 @@ when an environment is made external (`"None"`).
 ```hcl
 module "app_service_environment" {
   source  = "libre-devops/app-service-environment/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
   tags              = module.tags.tags
@@ -67,6 +67,17 @@ module "app_service_environment" {
   }
 }
 ```
+
+## Upgrading from 4.x
+
+Version 5 of this module requires azurerm `>= 5.0.0, < 6.0.0`. azurerm 5 changed nothing in
+`azurerm_app_service_environment_v3`, so the inputs are the same and a 4.x call works unchanged.
+azurerm 5 can now check an ASE against Azure's preflight validation at plan time, but only when
+the calling stack opts in with `features { enhanced_validation { preflight_enabled = true } }`.
+
+azurerm 5 registers no resource providers by default. The module's resource needs `Microsoft.Web`,
+and the delegated subnet's network `Microsoft.Network`; list them in the provider's
+`resource_providers_to_register`, as the examples do.
 
 ## Examples
 

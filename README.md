@@ -26,7 +26,7 @@ Creates App Service Environment v3 instances on delegated subnets, internal (ILB
 ## Overview
 
 App Service Environment **v3** instances keyed by name (v1/v2 retired in August 2024 and their
-resource is gone from azurerm 4.x). Each ASE needs a dedicated subnet delegated to
+resource left azurerm in 4.0). Each ASE needs a dedicated subnet delegated to
 `Microsoft.Web/hostingEnvironments` (a /24 is recommended, one ASE per subnet), and takes its region
 from that subnet's virtual network, so there is no `location` input. Covers the full
 `azurerm_app_service_environment_v3` surface: load balancing mode, cluster settings (as a map, for
@@ -52,7 +52,7 @@ when an environment is made external (`"None"`).
 ```hcl
 module "app_service_environment" {
   source  = "libre-devops/app-service-environment/azurerm"
-  version = "~> 4.0"
+  version = "~> 5.0"
 
   resource_group_id = module.rg.ids["rg-ldo-uks-prd-001"]
   tags              = module.tags.tags
@@ -67,6 +67,17 @@ module "app_service_environment" {
   }
 }
 ```
+
+## Upgrading from 4.x
+
+Version 5 of this module requires azurerm `>= 5.0.0, < 6.0.0`. azurerm 5 changed nothing in
+`azurerm_app_service_environment_v3`, so the inputs are the same and a 4.x call works unchanged.
+azurerm 5 can now check an ASE against Azure's preflight validation at plan time, but only when
+the calling stack opts in with `features { enhanced_validation { preflight_enabled = true } }`.
+
+azurerm 5 registers no resource providers by default. The module's resource needs `Microsoft.Web`,
+and the delegated subnet's network `Microsoft.Network`; list them in the provider's
+`resource_providers_to_register`, as the examples do.
 
 ## Examples
 
@@ -120,15 +131,15 @@ The Requirements, Providers, Inputs, Outputs, and Resources below are generated 
 ## Requirements
 
 | Name | Version |
-|------|---------|
-| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0, < 2.0.0 |
-| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.17.0, < 2.0.0 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Providers
 
 | Name | Version |
-|------|---------|
-| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 4.0.0, < 5.0.0 |
+| ---- | ------- |
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | >= 5.0.0, < 6.0.0 |
 
 ## Modules
 
@@ -137,13 +148,13 @@ No modules.
 ## Resources
 
 | Name | Type |
-|------|------|
+| ---- | ---- |
 | [azurerm_app_service_environment_v3.this](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/app_service_environment_v3) | resource |
 
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | <a name="input_app_service_environments"></a> [app\_service\_environments](#input\_app\_service\_environments) | App Service Environment v3 instances to create, keyed by ASE name. Each needs a subnet\_id<br/>delegated to Microsoft.Web/hostingEnvironments (a /24 is recommended); one ASE per subnet, and<br/>the subnet cannot host anything else. The ASE's region comes from the subnet's virtual network.<br/><br/>Secure defaults: internal\_load\_balancing\_mode "Web, Publishing" (an internal ASE on an ILB;<br/>consumers wire the <ase>.appserviceenvironment.net private DNS zone to the internal inbound IP,<br/>as the complete example shows). Set it to "None" for an external, internet-facing ASE.<br/>cluster\_settings is a map of setting name to value (for example DisableTls1.0 = "1", or<br/>InternalEncryption = "true" for east-west encryption). zone\_redundant spreads the ASE across<br/>availability zones (create-time only); dedicated\_host\_count deploys onto dedicated hosts (2, and<br/>incompatible with zone redundancy). Changing subnet\_id, zone\_redundant, or dedicated\_host\_count<br/>forces a new ASE, which is hours of churn: get them right first. | <pre>map(object({<br/>    subnet_id                              = string<br/>    internal_load_balancing_mode           = optional(string, "Web, Publishing")<br/>    allow_new_private_endpoint_connections = optional(bool, false)<br/>    dedicated_host_count                   = optional(number)<br/>    zone_redundant                         = optional(bool, false)<br/>    remote_debugging_enabled               = optional(bool, false)<br/>    cluster_settings                       = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
 | <a name="input_resource_group_id"></a> [resource\_group\_id](#input\_resource\_group\_id) | Resource id of the resource group to create the environments in. The name and subscription are parsed from it (pass the rg module's ids output). | `string` | n/a | yes |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags applied to the environments. | `map(string)` | `{}` | no |
@@ -151,7 +162,7 @@ No modules.
 ## Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | <a name="output_app_service_environment_ids_zipmap"></a> [app\_service\_environment\_ids\_zipmap](#output\_app\_service\_environment\_ids\_zipmap) | Map of ASE name to an object of its name and resource id, for easy composition. |
 | <a name="output_app_service_environments"></a> [app\_service\_environments](#output\_app\_service\_environments) | Map of ASE name to its useful attributes. |
 | <a name="output_dns_suffixes"></a> [dns\_suffixes](#output\_dns\_suffixes) | Map of ASE name to its DNS suffix (<name>.appserviceenvironment.net for an internal ASE). |
