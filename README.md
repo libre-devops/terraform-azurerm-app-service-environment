@@ -39,8 +39,8 @@ with no public inbound. An internal ASE is only reachable by name once
 example wires that with the `private-dns-zone` and `private-dns-records` modules. A check block warns
 when an environment is made external (`"None"`).
 
-> **Cost and time.** An ASEv3 takes **2 to 4 hours to create** (and over an hour to delete), and an
-> empty environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
+> **Cost and time.** Creation and deletion times vary. Allow several hours for a new ASE. An empty
+> environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
 > `dedicated_host_count` multiply cost and force replacement when changed, as does `subnet_id`: get
 > them right before the first apply. The CI self-test therefore only **plans** on a plain dispatch;
 > the live apply-and-destroy runs only when dispatched with `run-live-ase=true`, and the destroy is a
@@ -67,6 +67,32 @@ module "app_service_environment" {
   }
 }
 ```
+
+## Delete timeout
+
+By default, Terraform waits up to 90 minutes for each ASE deletion. This limits the delay when
+polling stalls. Create, read and update timeouts stay unchanged.
+
+In a UK South test on 18 December 2026, Azure reported a successful deletion after 8 minutes
+36 seconds. AzureRM 5.16.0 was still polling after 153 minutes. In a second test on 19 December,
+the same provider finished in 8 minutes 21 seconds. The operation URL returned HTTP 202
+23 times, then HTTP 200 with an empty body. The first run had no debug log, so its cause
+remains unknown. A slow deletion may still exceed the 90 minute limit.
+
+Set `limit_delete_timeout = false` on an environment to use the provider's delete timeout
+(six hours in azurerm 5.16.0). Choose this before creating the ASE.
+
+A timeout stops Terraform waiting. Azure may still be deleting the environment. Check the
+Azure Activity Log for the delete result and confirm the ASE is gone before running
+`terraform destroy` again to refresh state and finish removing dependent infrastructure.
+
+## Upgrading from 5.0.1
+
+Existing ASEs keep the delete timeout saved in Terraform state. With azurerm 5.16.0, changing
+only the timeout gives a plan with no changes. This applies both when adopting the new default
+and when opting out. The next successful apply that creates or updates the ASE records the
+configured timeout. A normal update, including a tag change, can resubmit both the ASE and its
+networking configuration to Azure. There is no need to force an update or replace the ASE.
 
 ## Upgrading from 4.x
 
@@ -155,7 +181,7 @@ No modules.
 
 | Name | Description | Type | Default | Required |
 | ---- | ----------- | ---- | ------- | :------: |
-| <a name="input_app_service_environments"></a> [app\_service\_environments](#input\_app\_service\_environments) | App Service Environment v3 instances to create, keyed by ASE name. Each needs a subnet\_id<br/>delegated to Microsoft.Web/hostingEnvironments (a /24 is recommended); one ASE per subnet, and<br/>the subnet cannot host anything else. The ASE's region comes from the subnet's virtual network.<br/><br/>Secure defaults: internal\_load\_balancing\_mode "Web, Publishing" (an internal ASE on an ILB;<br/>consumers wire the <ase>.appserviceenvironment.net private DNS zone to the internal inbound IP,<br/>as the complete example shows). Set it to "None" for an external, internet-facing ASE.<br/>cluster\_settings is a map of setting name to value (for example DisableTls1.0 = "1", or<br/>InternalEncryption = "true" for east-west encryption). zone\_redundant spreads the ASE across<br/>availability zones (create-time only); dedicated\_host\_count deploys onto dedicated hosts (2, and<br/>incompatible with zone redundancy). Changing subnet\_id, zone\_redundant, or dedicated\_host\_count<br/>forces a new ASE, which is hours of churn: get them right first. | <pre>map(object({<br/>    subnet_id                              = string<br/>    internal_load_balancing_mode           = optional(string, "Web, Publishing")<br/>    allow_new_private_endpoint_connections = optional(bool, false)<br/>    dedicated_host_count                   = optional(number)<br/>    zone_redundant                         = optional(bool, false)<br/>    remote_debugging_enabled               = optional(bool, false)<br/>    cluster_settings                       = optional(map(string), {})<br/>  }))</pre> | `{}` | no |
+| <a name="input_app_service_environments"></a> [app\_service\_environments](#input\_app\_service\_environments) | App Service Environment v3 instances to create, keyed by ASE name. Each needs a subnet\_id<br/>delegated to Microsoft.Web/hostingEnvironments (a /24 is recommended); one ASE per subnet, and<br/>the subnet cannot host anything else. The ASE's region comes from the subnet's virtual network.<br/><br/>Secure defaults: internal\_load\_balancing\_mode "Web, Publishing" (an internal ASE on an ILB;<br/>consumers wire the <ase>.appserviceenvironment.net private DNS zone to the internal inbound IP,<br/>as the complete example shows). Set it to "None" for an external, internet-facing ASE.<br/>cluster\_settings is a map of setting name to value (for example DisableTls1.0 = "1", or<br/>InternalEncryption = "true" for east-west encryption). zone\_redundant spreads the ASE across<br/>availability zones (create-time only); dedicated\_host\_count deploys onto dedicated hosts (2, and<br/>incompatible with zone redundancy). Changing subnet\_id, zone\_redundant, or dedicated\_host\_count<br/>forces a new ASE, which is hours of churn: get them right first.<br/><br/>Terraform waits up to 90 minutes for each ASE deletion. Set limit\_delete\_timeout = false<br/>to use the provider default. A timeout does not cancel the Azure operation. | <pre>map(object({<br/>    subnet_id                              = string<br/>    internal_load_balancing_mode           = optional(string, "Web, Publishing")<br/>    allow_new_private_endpoint_connections = optional(bool, false)<br/>    dedicated_host_count                   = optional(number)<br/>    zone_redundant                         = optional(bool, false)<br/>    remote_debugging_enabled               = optional(bool, false)<br/>    cluster_settings                       = optional(map(string), {})<br/>    limit_delete_timeout                   = optional(bool, true)<br/>  }))</pre> | `{}` | no |
 | <a name="input_resource_group_id"></a> [resource\_group\_id](#input\_resource\_group\_id) | Resource id of the resource group to create the environments in. The name and subscription are parsed from it (pass the rg module's ids output). | `string` | n/a | yes |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags applied to the environments. | `map(string)` | `{}` | no |
 

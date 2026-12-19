@@ -38,6 +38,42 @@ run "creates_internal_ase_by_default" {
   }
 }
 
+run "limits_only_the_delete_timeout" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for ase in values(azurerm_app_service_environment_v3.this) :
+      ase.timeouts.delete == "90m" &&
+      ase.timeouts.create == null &&
+      ase.timeouts.read == null &&
+      ase.timeouts.update == null
+    ])
+    error_message = "Only the delete timeout should be set by default."
+  }
+}
+
+run "can_use_provider_timeout_per_ase" {
+  command = plan
+
+  variables {
+    app_service_environments = merge(var.app_service_environments, {
+      "ase-ldo-uks-tst-002" = {
+        subnet_id            = "${var.app_service_environments["ase-ldo-uks-tst-001"].subnet_id}-second"
+        limit_delete_timeout = false
+      }
+    })
+  }
+
+  assert {
+    condition = (
+      azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].timeouts.delete == "90m" &&
+      azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-002"].timeouts == null
+    )
+    error_message = "Only the environment that opted out should omit the timeouts block."
+  }
+}
+
 run "renders_cluster_settings_and_options" {
   command = plan
 

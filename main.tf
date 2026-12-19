@@ -29,6 +29,14 @@ resource "azurerm_app_service_environment_v3" "this" {
   # (the variable validation already blocks the truly contradictory combination).
   zone_redundant = each.value.dedicated_host_count == null ? each.value.zone_redundant : null
 
+  # Bound a stalled delete poll without changing the other provider timeouts.
+  dynamic "timeouts" {
+    for_each = each.value.limit_delete_timeout ? [true] : []
+    content {
+      delete = "90m"
+    }
+  }
+
   dynamic "cluster_setting" {
     for_each = each.value.cluster_settings
     content {

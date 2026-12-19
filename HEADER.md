@@ -39,8 +39,8 @@ with no public inbound. An internal ASE is only reachable by name once
 example wires that with the `private-dns-zone` and `private-dns-records` modules. A check block warns
 when an environment is made external (`"None"`).
 
-> **Cost and time.** An ASEv3 takes **2 to 4 hours to create** (and over an hour to delete), and an
-> empty environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
+> **Cost and time.** Creation and deletion times vary. Allow several hours for a new ASE. An empty
+> environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
 > `dedicated_host_count` multiply cost and force replacement when changed, as does `subnet_id`: get
 > them right before the first apply. The CI self-test therefore only **plans** on a plain dispatch;
 > the live apply-and-destroy runs only when dispatched with `run-live-ase=true`, and the destroy is a
@@ -67,6 +67,32 @@ module "app_service_environment" {
   }
 }
 ```
+
+## Delete timeout
+
+By default, Terraform waits up to 90 minutes for each ASE deletion. This limits the delay when
+polling stalls. Create, read and update timeouts stay unchanged.
+
+In a UK South test on 18 December 2026, Azure reported a successful deletion after 8 minutes
+36 seconds. AzureRM 5.16.0 was still polling after 153 minutes. In a second test on 19 December,
+the same provider finished in 8 minutes 21 seconds. The operation URL returned HTTP 202
+23 times, then HTTP 200 with an empty body. The first run had no debug log, so its cause
+remains unknown. A slow deletion may still exceed the 90 minute limit.
+
+Set `limit_delete_timeout = false` on an environment to use the provider's delete timeout
+(six hours in azurerm 5.16.0). Choose this before creating the ASE.
+
+A timeout stops Terraform waiting. Azure may still be deleting the environment. Check the
+Azure Activity Log for the delete result and confirm the ASE is gone before running
+`terraform destroy` again to refresh state and finish removing dependent infrastructure.
+
+## Upgrading from 5.0.1
+
+Existing ASEs keep the delete timeout saved in Terraform state. With azurerm 5.16.0, changing
+only the timeout gives a plan with no changes. This applies both when adopting the new default
+and when opting out. The next successful apply that creates or updates the ASE records the
+configured timeout. A normal update, including a tag change, can resubmit both the ASE and its
+networking configuration to Azure. There is no need to force an update or replace the ASE.
 
 ## Upgrading from 4.x
 

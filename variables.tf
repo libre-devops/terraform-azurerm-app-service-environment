@@ -12,6 +12,9 @@ variable "app_service_environments" {
     availability zones (create-time only); dedicated_host_count deploys onto dedicated hosts (2, and
     incompatible with zone redundancy). Changing subnet_id, zone_redundant, or dedicated_host_count
     forces a new ASE, which is hours of churn: get them right first.
+
+    Terraform waits up to 90 minutes for each ASE deletion. Set limit_delete_timeout = false
+    to use the provider default. A timeout does not cancel the Azure operation.
   EOT
   type = map(object({
     subnet_id                              = string
@@ -21,6 +24,7 @@ variable "app_service_environments" {
     zone_redundant                         = optional(bool, false)
     remote_debugging_enabled               = optional(bool, false)
     cluster_settings                       = optional(map(string), {})
+    limit_delete_timeout                   = optional(bool, true)
   }))
   default = {}
 
