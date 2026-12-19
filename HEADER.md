@@ -89,11 +89,28 @@ recommends against enabling it on an ASE in use. Choose before the ASE is create
 By default, Terraform waits up to 90 minutes for each ASE deletion. This limits the delay when
 polling stalls. Create, read and update timeouts stay unchanged.
 
-In a UK South test on 18 December 2026, Azure reported a successful deletion after 8 minutes
-36 seconds. AzureRM 5.16.0 was still polling after 153 minutes. In a second test on 19 December,
-the same provider finished in 8 minutes 21 seconds. The operation URL returned HTTP 202
-23 times, then HTTP 200 with an empty body. The first run had no debug log, so its cause
-remains unknown. A slow deletion may still exceed the 90 minute limit.
+Why it stalls, from provider debug logs in UK South on 19 December 2026: azurerm 5.16.0 deletes
+the ASE, gets HTTP 202 with a `Location` header pointing at
+`.../hostingEnvironments/<ase>/operations/<id>`, and polls that URL every 20 seconds. The
+operation URL is a child of the ASE. If Azure finishes the delete and removes the ASE before that
+URL has answered HTTP 200, every later poll answers HTTP 404 `ResourceNotFound` for the ASE, and
+the provider's poller treats a 404 as still in progress, so it keeps polling until the delete
+timeout. It is a race:
+
+| Run | Operation URL responses | Result |
+|---|---|---|
+| 18 December | Not logged | Azure reported the delete done after 8 minutes 36 seconds; the provider was still polling after 153 minutes. |
+| 19 December, second run | HTTP 202 23 times, then HTTP 200 with an empty body | Finished in 8 minutes 21 seconds. |
+| 19 December, third run | HTTP 202 for about 7 minutes, then HTTP 404 `ResourceNotFound` from then on | The ASE was gone (a GET on it answered 404); the provider kept polling. |
+
+When it happens, interrupt Terraform once (Ctrl+C) and run `terraform destroy` again: the refresh
+finds the ASE gone, drops it from state, and the rest of the destroy carries on. The 90 minute
+limit makes the same thing happen on its own, sooner than the provider's six hours.
+**To avoid it, use
+[`terraform-azapi-app-service-environment`](https://github.com/libre-devops/terraform-azapi-app-service-environment).**
+It has the same interface, and azapi's poller treats the 404 as the end of the delete, so the
+destroy finishes about 20 seconds after the ASE goes. Moving to it is a source change; see its
+README.
 
 Set `limit_delete_timeout = false` on an environment to use the provider's delete timeout
 (six hours in azurerm 5.16.0). Choose this before creating the ASE.
