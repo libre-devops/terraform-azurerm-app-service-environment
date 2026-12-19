@@ -28,6 +28,15 @@ output "external_inbound_ip_addresses" {
   value       = { for k, v in azurerm_app_service_environment_v3.this : k => v.external_inbound_ip_addresses }
 }
 
+output "identity_principal_ids" {
+  description = "Map of ASE name to the principal id of its system-assigned identity, as returned by the module's azapi identity PATCH (null where the ASE has no system-assigned identity, identity.type is None, or the response carried no identity)."
+  value = { for k in keys(azurerm_app_service_environment_v3.this) : k => (
+    strcontains(try(local.ase_identities[k].type, "None"), "SystemAssigned")
+    ? try(azapi_resource_action.app_service_environment_identity[k].output.principal_id, null)
+    : null
+  ) }
+}
+
 output "ids" {
   description = "Map of ASE name to resource id."
   value       = { for k, v in azurerm_app_service_environment_v3.this : k => v.id }

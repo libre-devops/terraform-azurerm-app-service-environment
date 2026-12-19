@@ -37,7 +37,8 @@ Secure by default: `internal_load_balancing_mode = "Web, Publishing"`, an **inte
 with no public inbound. An internal ASE is only reachable by name once
 `<ase>.appserviceenvironment.net` resolves to its internal inbound IP inside the vnet; the complete
 example wires that with the `private-dns-zone` and `private-dns-records` modules. A check block warns
-when an environment is made external (`"None"`). Internal encryption is on by default (see below).
+when an environment is made external (`"None"`). Internal encryption is on by default, and every ASE
+gets a system-assigned managed identity through an azapi `PATCH` (see below).
 
 > **Cost and time.** Creation and deletion times vary. Allow several hours for a new ASE. An empty
 > environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
@@ -101,6 +102,80 @@ A timeout stops Terraform waiting. Azure may still be deleting the environment. 
 Azure Activity Log for the delete result and confirm the ASE is gone before running
 `terraform destroy` again to refresh state and finish removing dependent infrastructure.
 
+## Identity
+
+Every ASE gets a system-assigned managed identity by default. An ASE uses its identity to read the
+certificate for a custom domain suffix from Key Vault, for example.
+
+**Why a patch.** The Azure REST spec declares no `identity` on `Microsoft.Web/hostingEnvironments`
+(2022-03-01, 2024-04-01 and 2026-09-01 checked), so azapi's embedded schema, built from the spec,
+has none (azapi 2.14.0: every version from 2015-08-01 to 2025-03-01), and azurerm 5.16.0's
+`azurerm_app_service_environment_v3` has no `identity` block. ARM accepts one all
+the same: the ARM template in Learn's
+[Custom domain suffix for App Service Environments](https://learn.microsoft.com/azure/app-service/environment/how-to-custom-domain-suffix)
+sets `"identity": { "type": "SystemAssigned" }` (or `UserAssigned` with `userAssignedIdentities`) at
+api-version 2022-03-01, and the portal has an Identity page for an ASE. So the module keeps the
+azurerm ASE and adds the identity with one `azapi_resource_action` per ASE that sends a `PATCH`
+whose body holds only `identity`.
+
+**Why `azapi_resource_action` with `PATCH`.** From the azapi 2.14.0 source:
+
+- `azapi_update_resource` would lose the identity. It reads the resource, merges the body into it,
+  then keeps only the properties its embedded schema knows before sending it. That schema has no
+  `identity` for hostingEnvironments at any version, so `identity` is dropped without an error. No
+  argument or provider feature turns the filter off. Only an api-version missing from azapi's
+  embedded index skips it, and a later azapi release that adds that version would bring the filter
+  back without warning.
+- `azapi_update_resource` always sends a `PUT` of the whole resource. The spec marks the ASE `PUT`
+  as long-running; it does not mark the `PATCH` (`AppServiceEnvironments_Update`) so.
+- `azapi_resource_action` sends the body as written, with the method given, so a `PATCH` of only
+  `identity` is the lightest call that can work.
+- What it loses is drift detection. The action never reads the ASE back, so a plan does not show an
+  identity removed outside Terraform. To put it back, run `terraform apply` with
+  `-replace='module.<name>.azapi_resource_action.app_service_environment_identity["<ase name>"]'`.
+
+**azurerm updates.** azurerm 5.16.0 updates an ASE by reading it into its SDK model
+(`web/2023-01-01`), which has no identity field, changing the arguments that changed, and `PUT`ting
+that model back, so the identity is not in that `PUT`. Whether ARM then removes the identity is not
+yet known. The module does not rely on either answer: `replace_triggered_by` on the whole ASE
+instance replaces the `PATCH` whenever the ASE is updated or replaced, so it runs again in the same
+apply, after the azurerm update. azurerm never reads the identity, so its plans never try to remove
+it. If ARM does remove it on the azurerm `PUT`, a system-assigned identity comes back with a new
+principal id after each ASE update, and role assignments to the old one stop working. A
+user-assigned identity keeps its principal id, so prefer one for anything granted access (Key Vault
+for a custom domain suffix, say) until a live run settles this.
+
+**Inputs and outputs.**
+
+- `identity` unset on an ASE means `SystemAssigned`. `{ type = "None" }` means no `PATCH` for that
+  ASE. `UserAssigned` and `"SystemAssigned, UserAssigned"` take `identity_ids` and pass through as
+  `identity.type` (ARM spells the combined type without the space) and
+  `identity.userAssignedIdentities`.
+- `identity_principal_ids` maps each ASE to its system-assigned principal id, read from the `PATCH`
+  response (null where it has none).
+- `app_service_environment_api_version` sets the `PATCH`'s api-version. The default, `2022-03-01`, is
+  the version Learn's template uses with an identity, and the spec lists the `PATCH` for it.
+  `azapi_resource_action` has no `schema_validation_enabled` attribute and does not check the body
+  against azapi's schema, so there is no switch for it.
+- The module now needs the `azure/azapi` provider (`>= 2.0.0, < 3.0.0`). Terraform installs it on
+  `init`. It reads the same `ARM_*` environment variables and Azure CLI login as azurerm, so a
+  `provider "azapi" {}` block is only needed to set options such as `use_oidc` explicitly.
+
+**Opting out later.** The action does nothing on destroy. Setting `{ type = "None" }` on an ASE that
+already has the identity stops the module managing it but leaves the identity on the ASE; remove it
+in Azure if it must go. ARM's identity contract lets a `PATCH` merge `userAssignedIdentities` rather
+than replace them, so an id dropped from `identity_ids` may stay attached; detach it in Azure.
+
+**Not yet proven live.** This has only been tested with mocked plans. A live run will confirm that
+ARM accepts `identity` on the ASE `PATCH` (Learn's evidence is a template deployment, which sends a
+`PUT`), that the response carries `identity.principalId` (otherwise `identity_principal_ids` is
+null), how long the call takes (azapi's default action timeout is 30 minutes), and whether an
+azurerm update removes the identity. If ARM refuses or ignores `identity` on a `PATCH`, the fallback
+is a `PUT` of the whole ASE with the identity, as Learn's template does.
+
+A full azapi version of this module, with the same interface, is being built as the sister module
+`libre-devops/terraform-azapi-app-service-environment`.
+
 ## Upgrading from 5.0.1
 
 **Internal encryption turns on for existing ASEs.** An ASE created with 5.0.1 that does not set
@@ -114,6 +189,16 @@ only the timeout gives a plan with no changes. This applies both when adopting t
 and when opting out. The next successful apply that creates or updates the ASE records the
 configured timeout. A normal update, including a tag change, can resubmit both the ASE and its
 networking configuration to Azure. There is no need to force an update or replace the ASE.
+
+**Every ASE gets a system-assigned identity.**
+
+- Run `terraform init -upgrade`. The module now requires the `azure/azapi` provider as well as
+  azurerm, so the lock file gains it.
+- The next plan shows one `azapi_resource_action.app_service_environment_identity` to create per
+  ASE. The `PATCH` updates the ASE in place; it is not replaced. In the same apply the `PATCH` runs
+  after any ASE update, including the internal encryption change above; if Azure refuses it while
+  the ASE is still updating, run the apply again later.
+- To keep an ASE without one, set `identity = { type = "None" }` on it before applying.
 
 ## Upgrading from 4.x
 

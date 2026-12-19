@@ -8,6 +8,15 @@
 locals {
   rg                  = provider::azurerm::parse_resource_id(var.resource_group_id)
   resource_group_name = local.rg.resource_group_name
+
+  # The identity each ASE gets from the azapi PATCH below. Unset means SystemAssigned; type "None"
+  # means no PATCH, so the ASE's identity is left as it is.
+  ase_identities = {
+    for k, v in var.app_service_environments : k => {
+      type         = v.identity == null ? "SystemAssigned" : v.identity.type
+      identity_ids = v.identity == null ? [] : coalesce(v.identity.identity_ids, [])
+    } if try(v.identity.type, "SystemAssigned") != "None"
+  }
 }
 
 resource "azurerm_app_service_environment_v3" "this" {
@@ -50,5 +59,48 @@ resource "azurerm_app_service_environment_v3" "this" {
       name  = cluster_setting.key
       value = cluster_setting.value
     }
+  }
+}
+
+# The ASE's managed identity. The REST spec declares no identity on Microsoft.Web/hostingEnvironments
+# and azurerm 5.16.0 has no identity block, but ARM accepts one (Learn's custom domain suffix ARM
+# template sets it at 2022-03-01). So each ASE gets it from this azapi call. Why this resource
+# (azapi 2.14.0 source):
+#   - azapi_update_resource would lose it. It reads the ASE, merges the body, then keeps only the
+#     properties its embedded schema knows before the PUT. That schema has no identity for
+#     hostingEnvironments at any version, so identity is dropped without an error. No argument or
+#     provider feature turns the filter off. It also always PUTs the whole ASE, a long-running
+#     operation in the spec.
+#   - azapi_resource_action sends the body as written, with the method given. A PATCH carrying only
+#     identity is the lightest call. The spec lists PATCH (AppServiceEnvironments_Update) and does
+#     not mark it long-running.
+#   - What it loses: drift detection. The action never reads the ASE back, so an identity removed
+#     outside Terraform does not show in a plan.
+# azurerm updates an ASE by reading it into a model with no identity field and PUTting that model
+# back, so any azurerm update may remove the identity. replace_triggered_by on the whole ASE instance
+# runs the PATCH again after every ASE update or replacement, in the same apply.
+# A full azapi module with the same interface is being built:
+# libre-devops/terraform-azapi-app-service-environment.
+resource "azapi_resource_action" "app_service_environment_identity" {
+  for_each = local.ase_identities
+
+  type        = "Microsoft.Web/hostingEnvironments@${var.app_service_environment_api_version}"
+  resource_id = azurerm_app_service_environment_v3.this[each.key].id
+  method      = "PATCH"
+
+  # ARM spells the combined type without the space azurerm uses.
+  body = {
+    identity = merge(
+      { type = replace(each.value.type, " ", "") },
+      length(each.value.identity_ids) > 0 ? { userAssignedIdentities = { for id in each.value.identity_ids : id => {} } } : {},
+    )
+  }
+
+  response_export_values = {
+    principal_id = "identity.principalId"
+  }
+
+  lifecycle {
+    replace_triggered_by = [azurerm_app_service_environment_v3.this[each.key]]
   }
 }

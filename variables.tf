@@ -1,3 +1,22 @@
+variable "app_service_environment_api_version" {
+  description = <<-EOT
+    API version of Microsoft.Web/hostingEnvironments for the azapi PATCH that sets each ASE's
+    managed identity (azurerm has no identity block for an ASE, see the README). The default,
+    2022-03-01, is the version Microsoft Learn's custom domain suffix ARM template uses with an
+    identity, and the REST spec lists the PATCH operation for it. The PATCH is an
+    azapi_resource_action, which sends the body without checking it against azapi's embedded
+    schema, so there is no schema_validation_enabled switch; ARM checks the body.
+  EOT
+  type        = string
+  default     = "2022-03-01"
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}(-preview)?$", var.app_service_environment_api_version))
+    error_message = "app_service_environment_api_version must be an api-version such as 2022-03-01 or 2024-04-01."
+  }
+}
+
 variable "app_service_environments" {
   description = <<-EOT
     App Service Environment v3 instances to create, keyed by ASE name. Each needs a subnet_id
@@ -19,6 +38,10 @@ variable "app_service_environments" {
 
     Terraform waits up to 90 minutes for each ASE deletion. Set limit_delete_timeout = false
     to use the provider default. A timeout does not cancel the Azure operation.
+
+    identity: unset means SystemAssigned; type "None" leaves the ASE's identity alone (no PATCH);
+    UserAssigned and "SystemAssigned, UserAssigned" take identity_ids. azurerm cannot set it, so
+    the module adds it with an azapi PATCH after the ASE is created or updated (see the README).
   EOT
   type = map(object({
     subnet_id                              = string
@@ -30,6 +53,12 @@ variable "app_service_environments" {
     cluster_settings                       = optional(map(string), {})
     limit_delete_timeout                   = optional(bool, true)
     internal_encryption_enabled            = optional(bool, true)
+
+    # Identity. Unset means SystemAssigned; type "None" means no PATCH.
+    identity = optional(object({
+      type         = string
+      identity_ids = optional(list(string))
+    }))
   }))
   default = {}
 
@@ -56,6 +85,23 @@ variable "app_service_environments" {
   validation {
     condition     = alltrue([for v in values(var.app_service_environments) : !(v.zone_redundant && v.dedicated_host_count != null)])
     error_message = "zone_redundant and dedicated_host_count are mutually exclusive on an ASEv3."
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.app_service_environments) :
+      v.identity == null || contains(["None", "SystemAssigned", "UserAssigned", "SystemAssigned, UserAssigned"], try(v.identity.type, ""))
+    ])
+    error_message = "identity.type must be None, SystemAssigned, UserAssigned or \"SystemAssigned, UserAssigned\" (leave identity unset for SystemAssigned)."
+  }
+
+  validation {
+    condition = alltrue([
+      for v in values(var.app_service_environments) : v.identity == null ? true : (
+        strcontains(try(v.identity.type, ""), "UserAssigned") ? length(coalesce(try(v.identity.identity_ids, null), [])) > 0 : length(coalesce(try(v.identity.identity_ids, null), [])) == 0
+      )
+    ])
+    error_message = "identity_ids is required for a UserAssigned identity type and not allowed for None or SystemAssigned."
   }
 }
 

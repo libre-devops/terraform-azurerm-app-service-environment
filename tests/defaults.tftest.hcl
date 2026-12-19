@@ -1,8 +1,10 @@
-# Plan-time tests for the module. The azurerm provider is mocked, so no credentials, no
-# features block, and no cloud calls are needed:
+# Plan-time tests for the module. The azurerm and azapi providers are mocked, so no credentials,
+# no features block, and no cloud calls are needed:
 #   terraform init -backend=false && terraform test
 
 mock_provider "azurerm" {}
+
+mock_provider "azapi" {}
 
 variables {
   resource_group_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001"
@@ -43,6 +45,11 @@ run "creates_internal_ase_by_default" {
       anytrue([for s in azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting : s.name == "InternalEncryption" && s.value == "true"])
     )
     error_message = "Internal encryption should be on by default, and be the only cluster setting."
+  }
+
+  assert {
+    condition     = keys(azapi_resource_action.app_service_environment_identity) == ["ase-ldo-uks-tst-001"]
+    error_message = "The ASE should get the identity PATCH by default."
   }
 }
 
