@@ -178,6 +178,11 @@ for a custom domain suffix, say) until a live run settles this.
   `init`. It reads the same `ARM_*` environment variables and Azure CLI login as azurerm, so a
   `provider "azapi" {}` block is only needed to set options such as `use_oidc` explicitly.
 
+**Ordering.** Every output that hands the ASE on (`ids`, `app_service_environments` and the rest)
+waits for the identity `PATCH`. An App Service plan create that overlaps a write on its ASE can time
+out at the gateway and leave a plan that stays in "Creating" with no worker, so a plan that takes
+the ASE id from this module starts only after the `PATCH` has finished.
+
 **Opting out later.** The action does nothing on destroy. Setting `{ type = "None" }` on an ASE that
 already has the identity stops the module managing it but leaves the identity on the ASE; remove it
 in Azure if it must go. ARM's identity contract lets a `PATCH` merge `userAssignedIdentities` rather
