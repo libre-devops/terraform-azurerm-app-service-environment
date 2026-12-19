@@ -30,14 +30,14 @@ resource left azurerm in 4.0). Each ASE needs a dedicated subnet delegated to
 `Microsoft.Web/hostingEnvironments` (a /24 is recommended, one ASE per subnet), and takes its region
 from that subnet's virtual network, so there is no `location` input. Covers the full
 `azurerm_app_service_environment_v3` surface: load balancing mode, cluster settings (as a map, for
-example `DisableTls1.0 = "1"` or `InternalEncryption = "true"`), zone redundancy, dedicated hosts,
-private endpoint admission, and remote debugging. The resource group is passed by id.
+example `DisableTls1.0 = "1"`), zone redundancy, dedicated hosts, private endpoint admission, and
+remote debugging. The resource group is passed by id.
 
 Secure by default: `internal_load_balancing_mode = "Web, Publishing"`, an **internal ASE on an ILB**
 with no public inbound. An internal ASE is only reachable by name once
 `<ase>.appserviceenvironment.net` resolves to its internal inbound IP inside the vnet; the complete
 example wires that with the `private-dns-zone` and `private-dns-records` modules. A check block warns
-when an environment is made external (`"None"`).
+when an environment is made external (`"None"`). Internal encryption is on by default (see below).
 
 > **Cost and time.** Creation and deletion times vary. Allow several hours for a new ASE. An empty
 > environment bills at roughly one Windows I1v2 instance until destroyed. `zone_redundant` and
@@ -68,6 +68,21 @@ module "app_service_environment" {
 }
 ```
 
+## Internal encryption
+
+Every ASE gets the `InternalEncryption = "true"` cluster setting by default. Microsoft Learn:
+it "encrypts internal network traffic in your App Service Environment between the front ends and
+workers, encrypts the pagefile and also encrypts the worker disks". Azure leaves it off by default
+for throughput, and Learn notes "there can be an effect to your system performance".
+
+Set `internal_encryption_enabled = false` on an environment to leave the setting out. An
+`InternalEncryption` entry in `cluster_settings` wins over both, so
+`cluster_settings = { InternalEncryption = "false" }` also works.
+
+Turning it on for an ASE that already exists is not quick. Learn: the ASE "is in an unstable
+state until the change is fully propagated", which "can take a few hours to complete", and it
+recommends against enabling it on an ASE in use. Choose before the ASE is created where you can.
+
 ## Delete timeout
 
 By default, Terraform waits up to 90 minutes for each ASE deletion. This limits the delay when
@@ -87,6 +102,12 @@ Azure Activity Log for the delete result and confirm the ASE is gone before runn
 `terraform destroy` again to refresh state and finish removing dependent infrastructure.
 
 ## Upgrading from 5.0.1
+
+**Internal encryption turns on for existing ASEs.** An ASE created with 5.0.1 that does not set
+`InternalEncryption` in `cluster_settings` gets `InternalEncryption = "true"` on the next apply,
+as an in-place update. Learn says the ASE is then unstable for a few hours while the change
+propagates, and recommends diverting traffic to another environment first. For an ASE in use, set
+`internal_encryption_enabled = false` before you upgrade, then turn it on in a maintenance window.
 
 Existing ASEs keep the delete timeout saved in Terraform state. With azurerm 5.16.0, changing
 only the timeout gives a plan with no changes. This applies both when adopting the new default

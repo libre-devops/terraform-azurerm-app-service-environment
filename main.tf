@@ -37,8 +37,15 @@ resource "azurerm_app_service_environment_v3" "this" {
     }
   }
 
+  # Internal encryption on by default (Learn: it "encrypts internal network traffic in your App
+  # Service Environment between the front ends and workers, encrypts the pagefile and also encrypts
+  # the worker disks"). internal_encryption_enabled = false leaves it out, and the caller's own
+  # cluster_settings win over the default.
   dynamic "cluster_setting" {
-    for_each = each.value.cluster_settings
+    for_each = merge(
+      each.value.internal_encryption_enabled ? { InternalEncryption = "true" } : {},
+      each.value.cluster_settings,
+    )
     content {
       name  = cluster_setting.key
       value = cluster_setting.value

@@ -36,6 +36,56 @@ run "creates_internal_ase_by_default" {
     condition     = output.resource_group_name == "rg-ldo-uks-tst-001"
     error_message = "resource_group_name should be parsed from resource_group_id."
   }
+
+  assert {
+    condition = (
+      length(azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting) == 1 &&
+      anytrue([for s in azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting : s.name == "InternalEncryption" && s.value == "true"])
+    )
+    error_message = "Internal encryption should be on by default, and be the only cluster setting."
+  }
+}
+
+run "internal_encryption_can_be_left_off" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-ldo-uks-tst-001" = {
+        subnet_id                   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        internal_encryption_enabled = false
+      }
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting) == 0
+    error_message = "internal_encryption_enabled = false should leave the InternalEncryption setting out."
+  }
+}
+
+run "caller_internal_encryption_setting_wins" {
+  command = plan
+
+  variables {
+    app_service_environments = {
+      "ase-ldo-uks-tst-001" = {
+        subnet_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-ldo-uks-tst-001/providers/Microsoft.Network/virtualNetworks/vnet-ldo-uks-tst-001/subnets/snet-ase-vnet-ldo-uks-tst-001"
+        cluster_settings = {
+          "DisableTls1.0"      = "1"
+          "InternalEncryption" = "false"
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting) == 2 &&
+      anytrue([for s in azurerm_app_service_environment_v3.this["ase-ldo-uks-tst-001"].cluster_setting : s.name == "InternalEncryption" && s.value == "false"])
+    )
+    error_message = "A caller's InternalEncryption cluster setting should win over the default."
+  }
 }
 
 run "limits_only_the_delete_timeout" {

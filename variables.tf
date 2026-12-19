@@ -7,8 +7,12 @@ variable "app_service_environments" {
     Secure defaults: internal_load_balancing_mode "Web, Publishing" (an internal ASE on an ILB;
     consumers wire the <ase>.appserviceenvironment.net private DNS zone to the internal inbound IP,
     as the complete example shows). Set it to "None" for an external, internet-facing ASE.
-    cluster_settings is a map of setting name to value (for example DisableTls1.0 = "1", or
-    InternalEncryption = "true" for east-west encryption). zone_redundant spreads the ASE across
+    cluster_settings is a map of setting name to value (for example DisableTls1.0 = "1").
+    Internal encryption is on by default: the module adds InternalEncryption = "true", which
+    encrypts traffic between the front ends and workers, the pagefile and the worker disks. Set
+    internal_encryption_enabled = false to leave it out; an InternalEncryption entry in
+    cluster_settings wins over both. Turning it on for an existing ASE leaves the ASE unstable for
+    hours (see the README's upgrade notes). zone_redundant spreads the ASE across
     availability zones (create-time only); dedicated_host_count deploys onto dedicated hosts (2, and
     incompatible with zone redundancy). Changing subnet_id, zone_redundant, or dedicated_host_count
     forces a new ASE, which is hours of churn: get them right first.
@@ -25,6 +29,7 @@ variable "app_service_environments" {
     remote_debugging_enabled               = optional(bool, false)
     cluster_settings                       = optional(map(string), {})
     limit_delete_timeout                   = optional(bool, true)
+    internal_encryption_enabled            = optional(bool, true)
   }))
   default = {}
 
